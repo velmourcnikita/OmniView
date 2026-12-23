@@ -26,10 +26,17 @@ windows-sys = { version = "0.59", features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Input_KeyboardAndMouse"
 ] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+sysinfo = { version = "0.34", default-features = false, features = ["system", "disk"] }
+tiny_http = "0.12"
 
 [[bin]]
 name = "omniview"
 path = "src/main.rs"
+
+[[bin]]
+name = "omniview-healthcore"
+path = "src/bin/healthcore.rs"
 
 [profile.release]
 opt-level = "z"
