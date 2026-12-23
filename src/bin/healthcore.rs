@@ -56,8 +56,9 @@ fn apply_value(opts: &mut Options, key: &str, value: &str) -> Result<(), String>
     match key {
         "--port" => {
             opts.port = value
-                .parse::<u16>()
-                .map_err(|_| "invalid --port".to_string())?
+                .parse::<std::num::NonZeroU16>()
+                .map(std::num::NonZeroU16::get)
+                .map_err(|_| "invalid --port (expected 1..65535)".to_string())?
         }
         "--host" => opts.host = value.to_string(),
         "--db" => opts.db = PathBuf::from(value),
@@ -104,14 +105,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    println!(
-        "OmniView HealthCore {} ({}): listening on {}:{} (db: {})",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::ARCH,
-        opts.host,
-        opts.port,
-        opts.db.display()
-    );
     let server = match server::bind(&opts.host, opts.port) {
         Ok(server) => server,
         Err(e) => {
@@ -122,6 +115,14 @@ fn main() {
             std::process::exit(1);
         }
     };
+    println!(
+        "OmniView HealthCore {} ({}): listening on {}:{} (db: {})",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::ARCH,
+        opts.host,
+        opts.port,
+        opts.db.display()
+    );
     server::serve_bound(&server, db);
 }
 
@@ -161,6 +162,9 @@ mod tests {
     #[test]
     fn rejects_invalid_arguments() {
         assert!(parse_from(&argv(&["--port", "not-a-port"])).is_err());
+        assert!(parse_from(&argv(&["--port=0"])).is_err());
+        assert!(parse_from(&argv(&["--port", "65536"])).is_err());
+        assert_eq!(parse_from(&argv(&["--port=65535"])).unwrap().port, 65535);
         assert!(parse_from(&argv(&["--unknown"])).is_err());
         assert!(parse_from(&argv(&["--port"])).is_err());
     }
