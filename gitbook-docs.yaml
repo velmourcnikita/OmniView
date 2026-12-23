@@ -1,0 +1,20 @@
+$schema: https://api.gitbook.com/gitbook-docs.yaml
+version: 1
+site:
+  title: OmniView
+  structure:
+    - type: space
+      key: space-omniview
+      title: OmniView
+      path: omniview
+      default: true
+      content:
+        directory: ./site
+        language: ru
+    - type: space
+      key: space-verification
+      title: Локальные проверки
+      path: verification
+      content:
+        directory: ./docs
+        language: ru
