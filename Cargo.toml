@@ -27,7 +27,7 @@ windows-sys = { version = "0.59", features = [
   "Win32_UI_Input_KeyboardAndMouse"
 ] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
-sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
+sysinfo = { version = "0.34", default-features = false, features = ["system", "disk"] }
 tiny_http = "0.12"
 
 [[bin]]
