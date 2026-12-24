@@ -26,7 +26,7 @@ const server=http.createServer((req,res)=>{
  let body='';req.on('data',c=>body+=c);req.on('end',()=>{
   const url=new URL(req.url,'http://127.0.0.1');
   res.setHeader('Content-Type','application/json; charset=utf-8');
-  if(url.pathname==='/api/health'){res.end(JSON.stringify({ok:true,service:'omniview-healthcore',version:'0.6.1',arch:'x86_64',nodes_total:3,nodes_online:2,average_health:53,online_window_secs:300,freed_temp_mb:340,freed_ram_mb:680,simulated:true}));return;}
+  if(url.pathname==='/api/health'){res.end(JSON.stringify({ok:true,service:'omniview-healthcore',version:'0.7.0',arch:'x86_64',nodes_total:3,nodes_online:2,average_health:53,online_window_secs:300,freed_temp_mb:340,freed_ram_mb:680,simulated:true}));return;}
   if(url.pathname==='/api/nodes'){res.end(JSON.stringify({ok:true,nodes}));return;}
   if(url.pathname==='/api/events'){res.end(JSON.stringify({ok:true,events}));return;}
   if(req.method==='POST'&&/^\/api\/nodes\/.+\/command$/.test(url.pathname)){requests.push({path:url.pathname,body:JSON.parse(body||'{}')});res.end(JSON.stringify({ok:true,target:'sim-pc-01',queued:1}));return;}

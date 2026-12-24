@@ -16,7 +16,7 @@ const server=http.createServer((req,res)=>{
   res.setHeader('Content-Type',types[path.extname(file)]);res.end(fs.readFileSync(path.join(root,file)));
 });
 const prefs={name:'Преподаватель',class_name:'Компьютерный класс',host:'127.0.0.1',low:true,theme:'dark',animations:true};
-const empty={version:'0.6.1',arch:'x86',role:'teacher',prefs,teacher:null,student:null,notice:{id:0,text:''},export_file:''};
+const empty={version:'0.7.0',arch:'x86',role:'teacher',prefs,teacher:null,student:null,notice:{id:0,text:''},export_file:''};
 (async()=>{
   fs.mkdirSync(out,{recursive:true});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -93,7 +93,7 @@ const empty={version:'0.6.1',arch:'x86',role:'teacher',prefs,teacher:null,studen
     await page.locator('[data-view="settings"]').click();
     await page.locator('#checkUpdates').click();
     assert.equal(await page.evaluate(()=>window.sent.at(-1).action),'check_updates');
-    const updateOffer={...active,updates:{build_commit:'local',status:{available:true,busy:false,prepared:false,version:'v0.6.1',message:'Доступна новая сборка',commit:'abcdef1234567890',commit_title:'Test build'}}};
+    const updateOffer={...active,updates:{build_commit:'local',status:{available:true,busy:false,prepared:false,version:'v0.7.0',message:'Доступна новая сборка',commit:'abcdef1234567890',commit_title:'Test build'}}};
     await page.evaluate(s=>window.receiveState(s),updateOffer);
     await page.locator('#downloadUpdate').click();
     assert.equal(await page.evaluate(()=>window.sent.at(-1).action),'download_update');
