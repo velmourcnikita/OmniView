@@ -2,6 +2,8 @@
 
 **OmniView — подразделение OmniCONTROL.** Программа для компьютерного класса: экраны, сообщения, задания и результаты урока в локальной сети.
 
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
 [Исходники релизов](https://github.com/velmourcnikita/OmniView/releases) · [Проверки сборок](https://github.com/velmourcnikita/OmniView/actions)
 
 [![Сборка и тесты](https://github.com/velmourcnikita/OmniView/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/velmourcnikita/OmniView/actions/workflows/verify.yml)
