@@ -1,15 +1,20 @@
 use omniview::healthcore::{
     db::Db,
     server::{self, DEFAULT_PORT},
+    simulate::Simulator,
 };
 use serde_json::json;
 use std::{path::PathBuf, sync::Arc};
+
+const DEFAULT_SCHOOL_NODES: usize = 20;
+const MAX_SCHOOL_NODES: usize = 200;
 
 struct Options {
     port: u16,
     host: String,
     db: PathBuf,
     self_test: bool,
+    simulate_school: Option<usize>,
     help: bool,
 }
 
@@ -24,6 +29,7 @@ fn parse_from(args: &[String]) -> Result<Options, String> {
         host: "0.0.0.0".into(),
         db: omniview::healthcore::db_path(),
         self_test: false,
+        simulate_school: None,
         help: false,
     };
     let mut i = 1;
@@ -33,6 +39,15 @@ fn parse_from(args: &[String]) -> Result<Options, String> {
             opts.help = true;
         } else if arg == "--self-test" {
             opts.self_test = true;
+        } else if arg == "--simulate-school" {
+            let next = args.get(i + 1).filter(|v| !v.starts_with('-'));
+            opts.simulate_school = Some(match next {
+                Some(value) => {
+                    i += 1;
+                    school_nodes(value)?
+                }
+                None => DEFAULT_SCHOOL_NODES,
+            });
         } else if arg == "--port" || arg == "--host" || arg == "--db" {
             let value = args
                 .get(i + 1)
@@ -42,6 +57,7 @@ fn parse_from(args: &[String]) -> Result<Options, String> {
         } else if let Some((key, value)) = arg.split_once('=') {
             match key {
                 "--port" | "--host" | "--db" => apply_value(&mut opts, key, value)?,
+                "--simulate-school" => opts.simulate_school = Some(school_nodes(value)?),
                 _ => return Err(format!("unknown argument: {arg}")),
             }
         } else {
@@ -50,6 +66,16 @@ fn parse_from(args: &[String]) -> Result<Options, String> {
         i += 1;
     }
     Ok(opts)
+}
+
+fn school_nodes(value: &str) -> Result<usize, String> {
+    let count = value
+        .parse::<usize>()
+        .map_err(|_| "invalid --simulate-school (expected 1..200)".to_string())?;
+    if count == 0 || count > MAX_SCHOOL_NODES {
+        return Err("invalid --simulate-school (expected 1..200)".into());
+    }
+    Ok(count)
 }
 
 fn apply_value(opts: &mut Options, key: &str, value: &str) -> Result<(), String> {
@@ -77,7 +103,7 @@ fn main() {
     };
     if opts.help {
         println!(
-            "OmniView HealthCore\nUsage: omniview-healthcore [--port <1..65535>] [--host <addr>] [--db <path>] [--self-test]"
+            "OmniView HealthCore\nUsage: omniview-healthcore [--port <1..65535>] [--host <addr>] [--db <path>] [--simulate-school [1..200]] [--self-test]"
         );
         return;
     }
@@ -105,6 +131,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Some(count) = opts.simulate_school {
+        server::set_simulated(true);
+        Simulator::spawn(Arc::clone(&db), count);
+        println!("OmniView HealthCore: demo mode, simulating {count} school computers");
+    }
     let server = match server::bind(&opts.host, opts.port) {
         Ok(server) => server,
         Err(e) => {
@@ -167,5 +198,30 @@ mod tests {
         assert_eq!(parse_from(&argv(&["--port=65535"])).unwrap().port, 65535);
         assert!(parse_from(&argv(&["--unknown"])).is_err());
         assert!(parse_from(&argv(&["--port"])).is_err());
+    }
+
+    #[test]
+    fn parses_simulate_school() {
+        assert_eq!(parse_from(&argv(&[])).unwrap().simulate_school, None);
+        assert_eq!(
+            parse_from(&argv(&["--simulate-school", "20"]))
+                .unwrap()
+                .simulate_school,
+            Some(20)
+        );
+        assert_eq!(
+            parse_from(&argv(&["--simulate-school=12"]))
+                .unwrap()
+                .simulate_school,
+            Some(12)
+        );
+        assert_eq!(
+            parse_from(&argv(&["--simulate-school", "--port", "8788"]))
+                .unwrap()
+                .simulate_school,
+            Some(DEFAULT_SCHOOL_NODES)
+        );
+        assert!(parse_from(&argv(&["--simulate-school", "0"])).is_err());
+        assert!(parse_from(&argv(&["--simulate-school", "201"])).is_err());
     }
 }

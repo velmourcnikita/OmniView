@@ -2,6 +2,7 @@ pub mod db;
 pub mod metrics;
 pub mod protocol;
 pub mod server;
+pub mod simulate;
 
 use std::path::PathBuf;
 

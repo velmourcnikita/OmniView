@@ -9,24 +9,57 @@ use serde_json::{json, Value};
 use std::{
     io::{Cursor, Read, Write},
     net::TcpStream,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 pub const DEFAULT_PORT: u16 = 8787;
 
+const HEALTHCORE_HTML: &str = include_str!("../../web/healthcore.html");
+const HEALTHCORE_JS: &str = include_str!("../../web/healthcore.js");
+const HEALTHCORE_CSS: &str = include_str!("../../web/healthcore.css");
+const STYLES_CSS: &str = include_str!("../../web/styles.css");
+const FONT_REGULAR: &[u8] = include_bytes!("../../assets/fonts/AppRegular.ttf");
+const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/AppBold.ttf");
+
+static SIMULATED: AtomicBool = AtomicBool::new(false);
+
+/// Marks `--simulate-school` telemetry so the dashboard can label demo data.
+pub fn set_simulated(enabled: bool) {
+    SIMULATED.store(enabled, Ordering::Relaxed);
+}
+
+fn with_header(
+    response: Response<Cursor<Vec<u8>>>,
+    name: &'static [u8],
+    value: &'static [u8],
+) -> Response<Cursor<Vec<u8>>> {
+    response.with_header(Header::from_bytes(name, value).expect("valid header"))
+}
+
 fn json_response(status: u16, body: &Value) -> Response<Cursor<Vec<u8>>> {
     let bytes = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
-    Response::from_data(bytes)
-        .with_status_code(StatusCode(status))
-        .with_header(
-            Header::from_bytes(
-                &b"Content-Type"[..],
-                &b"application/json; charset=utf-8"[..],
-            )
-            .expect("valid header"),
-        )
+    with_header(
+        Response::from_data(bytes).with_status_code(StatusCode(status)),
+        b"Content-Type",
+        b"application/json; charset=utf-8",
+    )
+}
+
+fn static_response(content_type: &'static [u8], body: &[u8]) -> Response<Cursor<Vec<u8>>> {
+    with_header(
+        with_header(
+            Response::from_data(body.to_vec()),
+            b"Content-Type",
+            content_type,
+        ),
+        b"Cache-Control",
+        b"no-cache",
+    )
 }
 
 fn error_response(status: u16, message: &str) -> Response<Cursor<Vec<u8>>> {
@@ -99,23 +132,37 @@ pub fn handle_request(db: &Db, request: &mut Request) -> Response<Cursor<Vec<u8>
         None => (url.as_str(), None),
     };
     match (request.method(), path) {
-        (Method::Get, "/api/health") => match db.summary() {
-            Ok((total, online, average_health)) => json_response(
-                200,
-                &serde_json::to_value(HealthResponse {
-                    ok: true,
-                    service: "omniview-healthcore".into(),
-                    version: env!("CARGO_PKG_VERSION").into(),
-                    arch: std::env::consts::ARCH.into(),
-                    nodes_total: total,
-                    nodes_online: online,
-                    average_health,
-                    online_window_secs: ONLINE_WINDOW_SECS,
-                })
-                .unwrap_or_else(|_| json!({"ok": true})),
-            ),
+        // The teacher console reads only this read-only status endpoint via CORS.
+        (Method::Get, "/api/health") => match (db.summary(), db.freed_totals()) {
+            (Ok((total, online, average_health)), Ok((freed_temp_mb, freed_ram_mb))) => {
+                let response = json_response(
+                    200,
+                    &serde_json::to_value(HealthResponse {
+                        ok: true,
+                        service: "omniview-healthcore".into(),
+                        version: env!("CARGO_PKG_VERSION").into(),
+                        arch: std::env::consts::ARCH.into(),
+                        nodes_total: total,
+                        nodes_online: online,
+                        average_health,
+                        online_window_secs: ONLINE_WINDOW_SECS,
+                        freed_temp_mb,
+                        freed_ram_mb,
+                        simulated: SIMULATED.load(Ordering::Relaxed),
+                    })
+                    .unwrap_or_else(|_| json!({"ok": true})),
+                );
+                with_header(response, b"Access-Control-Allow-Origin", b"*")
+            }
+            (Err(e), _) | (_, Err(e)) => error_response(500, &e),
+        },
+        (Method::Get, "/api/events") => match db.events(50) {
+            Ok(events) => json_response(200, &json!({"ok": true, "events": events})),
             Err(e) => error_response(500, &e),
         },
+        (Method::Post, p) if p.starts_with("/api/rooms/") && p.ends_with("/optimize") => {
+            handle_room_optimize(db, p)
+        }
         (Method::Post, "/api/telemetry") => handle_telemetry(db, request),
         (Method::Get, "/api/nodes") => {
             let room = query_param(query, "room");
@@ -132,8 +179,53 @@ pub fn handle_request(db: &Db, request: &mut Request) -> Response<Cursor<Vec<u8>
         (Method::Post, p) if p.starts_with("/api/nodes/") && p.ends_with("/command") => {
             handle_command(db, request, p, query)
         }
+        (Method::Get, "/") | (Method::Get, "/healthcore") => {
+            static_response(b"text/html; charset=utf-8", HEALTHCORE_HTML.as_bytes())
+        }
+        (Method::Get, "/healthcore.css") => {
+            static_response(b"text/css; charset=utf-8", HEALTHCORE_CSS.as_bytes())
+        }
+        (Method::Get, "/styles.css") => {
+            static_response(b"text/css; charset=utf-8", STYLES_CSS.as_bytes())
+        }
+        (Method::Get, "/healthcore.js") => {
+            static_response(b"text/javascript; charset=utf-8", HEALTHCORE_JS.as_bytes())
+        }
+        (Method::Get, "/AppRegular.ttf") => static_response(b"font/ttf", FONT_REGULAR),
+        (Method::Get, "/AppBold.ttf") => static_response(b"font/ttf", FONT_BOLD),
         _ => error_response(404, "not found"),
     }
+}
+
+/// Queues CleanTemp + OptimizeMemory for every computer in the given room.
+fn handle_room_optimize(db: &Db, path: &str) -> Response<Cursor<Vec<u8>>> {
+    let raw_room = &path["/api/rooms/".len()..path.len() - "/optimize".len()];
+    let room = percent_decode(raw_room, false).trim().to_string();
+    if room.is_empty() {
+        return error_response(400, "empty room name");
+    }
+    let target = format!("room:{room}");
+    let mut queued = 0;
+    for command in [
+        OptimizationCommand::CleanTemp,
+        OptimizationCommand::OptimizeMemory,
+    ] {
+        match db.enqueue_command(&target, &command) {
+            Ok(count) => queued = count,
+            Err(e) => return error_response(500, &e),
+        }
+        let message = format!(
+            "Кабинет {room}: команда {} поставлена в очередь",
+            command_name(&command)
+        );
+        if let Err(e) = db.record_event(&target, "command", &message) {
+            return error_response(500, &e);
+        }
+    }
+    json_response(
+        200,
+        &json!({"ok": true, "room": room, "target": target, "queued": queued, "commands": ["CleanTemp", "OptimizeMemory"]}),
+    )
 }
 
 fn handle_telemetry(db: &Db, request: &mut Request) -> Response<Cursor<Vec<u8>>> {
@@ -219,7 +311,15 @@ fn handle_command(
     let target = normalize_target(&target);
     match db.enqueue_command(&target, &command) {
         Ok(queued) => {
-            let _ = db.record_event(&target, "command", &command_name(&command));
+            let label = match db.hostname(&target) {
+                Ok(Some(host)) => host,
+                _ => target.clone(),
+            };
+            let message = format!(
+                "{label}: команда {} поставлена в очередь",
+                command_name(&command)
+            );
+            let _ = db.record_event(&target, "command", &message);
             json_response(
                 200,
                 &serde_json::to_value(CommandResponse {
@@ -261,12 +361,12 @@ pub fn serve(db: Arc<Db>, port: u16) -> Result<(), String> {
     Ok(())
 }
 
-fn http_call(
+fn http_raw_call(
     port: u16,
     method: &str,
     path: &str,
     body: Option<&str>,
-) -> Result<(u16, Value), String> {
+) -> Result<(u16, String, String), String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).map_err(|e| e.to_string())?;
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -293,7 +393,28 @@ fn http_call(
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|code| code.parse::<u16>().ok())
         .ok_or("missing HTTP status")?;
-    let json: Value = serde_json::from_str(body).map_err(|e| format!("{e}: {body}"))?;
+    let content_type = head
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            if name.eq_ignore_ascii_case("Content-Type") {
+                Some(value.trim().to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+    Ok((status, body.to_string(), content_type))
+}
+
+fn http_call(
+    port: u16,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Result<(u16, Value), String> {
+    let (status, text, _) = http_raw_call(port, method, path, body)?;
+    let json: Value = serde_json::from_str(&text).map_err(|e| format!("{e}: {text}"))?;
     Ok((status, json))
 }
 
@@ -324,6 +445,30 @@ pub fn self_test() -> Result<Value, String> {
                 "unexpected /api/health response: {status} {health}"
             ));
         }
+        for (path, mime, marker) in [
+            ("/", "text/html; charset=utf-8", "HealthCore"),
+            ("/healthcore", "text/html; charset=utf-8", "HealthCore"),
+            ("/styles.css", "text/css; charset=utf-8", "--bg"),
+            ("/healthcore.css", "text/css; charset=utf-8", "--bg:#0B0D10"),
+            (
+                "/healthcore.js",
+                "text/javascript; charset=utf-8",
+                "/api/events",
+            ),
+        ] {
+            let (status, body, content_type) = http_raw_call(port, "GET", path, None)?;
+            if status != 200 || !content_type.starts_with(mime) || !body.contains(marker) {
+                return Err(format!(
+                    "unexpected static response for {path}: {status} {content_type}"
+                ));
+            }
+        }
+        let (status, events) = http_call(port, "GET", "/api/events", None)?;
+        if status != 200 || events["ok"] != true || !events["events"].is_array() {
+            return Err(format!(
+                "unexpected /api/events response: {status} {events}"
+            ));
+        }
         let (status, queued) = http_call(
             port,
             "POST",
@@ -340,6 +485,8 @@ pub fn self_test() -> Result<Value, String> {
             "arch": std::env::consts::ARCH,
             "os_version": "Windows",
             "cpu_usage": 20.0,
+            "cpu_freq_mhz": 3200,
+            "uptime_secs": 86_400,
             "ram_total_mb": 8192,
             "ram_used_mb": 4096,
             "disk_free_gb": 100.0
@@ -351,8 +498,10 @@ pub fn self_test() -> Result<Value, String> {
         }
         if ack["node"]["health_score"] != expected_score
             || ack["node"]["status"] != HealthStatus::Ok.as_str()
+            || ack["node"]["cpu_freq_mhz"] != 3200
+            || ack["node"]["uptime_secs"] != 86_400
         {
-            return Err(format!("health score mismatch: {ack}"));
+            return Err(format!("health score / telemetry mismatch: {ack}"));
         }
         if ack["commands"].as_array().map_or(true, |c| c.is_empty()) {
             return Err(format!("queued room command was not delivered: {ack}"));
@@ -369,12 +518,37 @@ pub fn self_test() -> Result<Value, String> {
         {
             return Err(format!("unexpected summary: {status} {summary}"));
         }
+        db.record_event_amount("healthcore-selftest", "clean_temp", "очищено 420 МБ", 420)?;
+        db.record_event_amount(
+            "healthcore-selftest",
+            "optimize_memory",
+            "освобождено 680 МБ",
+            680,
+        )?;
+        let (status, room) = http_call(port, "POST", "/api/rooms/101/optimize", None)?;
+        if status != 200 || room["ok"] != true || room["queued"] != 1 {
+            return Err(format!(
+                "unexpected room optimize response: {status} {room}"
+            ));
+        }
+        let (status, totals) = http_call(port, "GET", "/api/health", None)?;
+        if status != 200 || totals["freed_temp_mb"] != 420 || totals["freed_ram_mb"] != 680 {
+            return Err(format!("freed totals mismatch: {status} {totals}"));
+        }
+        let (status, recent) = http_call(port, "GET", "/api/events", None)?;
+        if status != 200 || recent["events"].as_array().map_or(true, |e| e.len() < 4) {
+            return Err(format!(
+                "unexpected /api/events response: {status} {recent}"
+            ));
+        }
         let reopened = Db::open(&path)?;
         let stored = reopened.nodes(Some("101"))?;
         if stored.len() != 1
             || stored[0].id != "healthcore-selftest"
             || stored[0].health_score != expected_score
             || stored[0].status != HealthStatus::Ok
+            || stored[0].cpu_freq_mhz != 3200
+            || stored[0].uptime_secs != 86_400
         {
             return Err(format!("SQLite persistence check failed: {stored:?}"));
         }
@@ -387,6 +561,8 @@ pub fn self_test() -> Result<Value, String> {
             "status": "ok",
             "commands_delivered": ack["commands"].as_array().unwrap().len(),
             "db_persisted": true,
+            "embedded_assets": true,
+            "room_optimize": true,
             "local_metrics_ok": local.validate().is_ok()
         }))
     })();
@@ -409,6 +585,8 @@ mod tests {
         assert_eq!(report["ok"], true);
         assert_eq!(report["health_score"], 92);
         assert_eq!(report["db_persisted"], true);
+        assert_eq!(report["embedded_assets"], true);
+        assert_eq!(report["room_optimize"], true);
     }
 
     #[test]

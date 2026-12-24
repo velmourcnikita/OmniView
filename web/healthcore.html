@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OmniView HealthCore</title>
+<link rel="stylesheet" href="healthcore.css">
+<script src="healthcore.js" defer></script>
+</head>
+<body>
+<div class="wrap">
+ <header class="hd">
+  <div class="hd-brand"><svg class="ms ms-lg" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M300-720q-25 0-42.5 17.5T240-660q0 25 17.5 42.5T300-600q25 0 42.5-17.5T360-660q0-25-17.5-42.5T300-720Zm0 400q-25 0-42.5 17.5T240-260q0 25 17.5 42.5T300-200q25 0 42.5-17.5T360-260q0-25-17.5-42.5T300-320ZM160-840h640q17 0 28.5 11.5T840-800v280q0 17-11.5 28.5T800-480H160q-17 0-28.5-11.5T120-520v-280q0-17 11.5-28.5T160-840Zm40 80v200h560v-200H200Zm-40 320h640q17 0 28.5 11.5T840-400v280q0 17-11.5 28.5T800-80H160q-17 0-28.5-11.5T120-120v-280q0-17 11.5-28.5T160-440Zm40 80v200h560v-200H200Zm0-400v200-200Zm0 400v200-200Z"/></svg><strong>OmniView HealthCore</strong><span id="demoTag" class="hd-tag" hidden>SIM</span></div>
+  <label class="hd-search"><svg class="ms" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M784-120 532-372q-30 24-69 38t-83 14q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l252 252-56 56ZM380-400q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5 52.5T200-580q0 75 52.5 127.5T380-400Z"/></svg><input id="search" type="search" placeholder="Поиск ПК или кабинета" autocomplete="off" aria-label="Поиск ПК или кабинета"></label>
+  <div class="hd-actions"><span id="link" class="hd-link" data-online="false"><span class="dot"></span><span id="linkText">Подключение…</span></span><button id="refresh" class="icon-btn" type="button" title="Обновить" aria-label="Обновить"><svg class="ms" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M480-160q-134 0-227-93t-93-227q0-134 93-227t227-93q69 0 132 28.5T720-690v-110h80v280H520v-80h168q-32-56-87.5-88T480-720q-100 0-170 70t-70 170q0 100 70 170t170 70q77 0 139-44t87-116h84q-28 106-114 173t-196 67Z"/></svg></button><button id="theme" class="icon-btn" type="button" title="Светлая / тёмная тема" aria-label="Переключить тему"><svg class="ms" id="lightIcon" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M480-360q50 0 85-35t35-85q0-50-35-85t-85-35q-50 0-85 35t-35 85q0 50 35 85t85 35Zm0 80q-83 0-141.5-58.5T280-480q0-83 58.5-141.5T480-680q83 0 141.5 58.5T680-480q0 83-58.5 141.5T480-280ZM200-440H40v-80h160v80Zm720 0H760v-80h160v80ZM440-760v-160h80v160h-80Zm0 720v-160h80v160h-80ZM256-650l-101-97 57-59 96 100-52 56Zm492 496-97-101 53-55 101 97-57 59Zm-98-550 97-101 59 57-100 96-56-52ZM154-212l101-97 55 53-97 101-59-57Zm326-268Z"/></svg><svg class="ms" id="darkIcon" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true" hidden><path d="M480-120q-150 0-255-105T120-480q0-150 105-255t255-105q14 0 27.5 1t26.5 3q-41 29-65.5 75.5T444-660q0 90 63 153t153 63q55 0 101-24.5t75-65.5q2 13 3 26.5t1 27.5q0 150-105 255T480-120Zm0-80q88 0 158-48.5T740-375q-20 5-40 8t-40 3q-123 0-209.5-86.5T364-660q0-20 3-40t8-40q-78 32-126.5 102T200-480q0 116 82 198t198 82Zm-10-270Z"/></svg></button></div>
+ </header>
+ <div id="offline" class="offline" hidden><svg class="ms" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M792-56 686-160H260q-92 0-156-64T40-380q0-77 47.5-137T210-594q3-8 6-15.5t6-16.5L56-792l56-56 736 736-56 56ZM260-240h346L284-562q-2 11-3 21t-1 21h-20q-58 0-99 41t-41 99q0 58 41 99t99 41Zm185-161Zm419 191-58-56q17-14 25.5-32.5T840-340q0-42-29-71t-71-29h-60v-80q0-83-58.5-141.5T480-720q-27 0-52 6.5T380-693l-58-58q35-24 74.5-36.5T480-800q117 0 198.5 81.5T760-520q69 8 114.5 59.5T920-340q0 39-15 72.5T864-210ZM593-479Z"/></svg><span>Нет связи с сервером. Запусти <code>omniview-healthcore --simulate-school 20</code> или проверь сеть.</span><button id="reconnect" type="button">Переподключиться</button></div>
+ <section class="kpi" aria-label="Сводка">
+  <div class="kpi-item"><span id="sumTotal" class="kpi-val">—</span><span class="kpi-label">Всего ПК</span></div>
+  <div class="kpi-item"><span id="sumOnline" class="kpi-val">—</span><span class="kpi-label">Онлайн</span></div>
+  <div class="kpi-item"><span id="sumHealth" class="kpi-val">—</span><span class="kpi-label">Средний Health Score</span></div>
+  <div class="kpi-item" id="freedBox"><span id="sumFreed" class="kpi-val">—</span><span class="kpi-label">Освобождено (Temp + RAM)</span></div>
+ </section>
+ <section class="toolbar">
+  <div class="tb-left"><span class="tb-label">Кабинет</span><div id="rooms" class="tabs" role="group" aria-label="Кабинеты"></div><span class="tb-divider" aria-hidden="true"></span><span class="tb-label">Статус</span><div id="status" class="segmented" role="group" aria-label="Статус"><button type="button" data-status="all" class="selected" aria-pressed="true">Все</button><button type="button" data-status="ok" aria-pressed="false">OK</button><button type="button" data-status="warning" aria-pressed="false">Внимание</button><button type="button" data-status="critical" aria-pressed="false">Критично</button></div></div>
+  <div class="tb-right"><button id="auto" class="auto-btn" type="button" aria-pressed="true"><span class="track"><span class="knob"></span></span>Авто 3с</button><button id="prepare" class="primary-btn" type="button" disabled><svg class="ms" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="m422-232 207-248H469l29-227-185 267h139l-30 208ZM320-80l40-280H160l360-520h80l-40 320h240L400-80h-80Zm151-390Z"/></svg><span>Подготовить кабинет</span></button></div>
+ </section>
+ <div class="content">
+  <section><div class="pane-head"><h2>Компьютеры</h2><span id="nodesCount">Загрузка…</span></div><div id="nodes" class="nodes"></div><div id="empty" class="empty" hidden>Компьютеры не найдены</div></section>
+  <aside class="events"><div class="pane-head"><h2>Журнал событий</h2><span>50 записей</span></div><div id="eventList" class="event-list"></div></aside>
+ </div>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

@@ -104,6 +104,10 @@ pub struct TelemetryPayload {
     #[serde(default)]
     pub os_version: String,
     pub cpu_usage: f32,
+    #[serde(default)]
+    pub cpu_freq_mhz: u64,
+    #[serde(default)]
+    pub uptime_secs: u64,
     pub ram_total_mb: u64,
     pub ram_used_mb: u64,
     pub disk_free_gb: f64,
@@ -124,6 +128,12 @@ impl TelemetryPayload {
         }
         if !self.cpu_usage.is_finite() || !(0.0..=100.0).contains(&self.cpu_usage) {
             return Err("cpu_usage must be a finite percentage in 0..=100".into());
+        }
+        if self.cpu_freq_mhz > 100_000 {
+            return Err("cpu_freq_mhz must be <= 100000".into());
+        }
+        if self.uptime_secs > 4_000_000_000 {
+            return Err("uptime_secs is out of range".into());
         }
         if self.ram_total_mb == 0 || self.ram_total_mb > 1_048_576 {
             return Err("ram_total_mb must be in 1..=1048576".into());
@@ -147,6 +157,10 @@ pub struct NodeState {
     pub arch: String,
     pub os_version: String,
     pub cpu_usage: f32,
+    #[serde(default)]
+    pub cpu_freq_mhz: u64,
+    #[serde(default)]
+    pub uptime_secs: u64,
     pub ram_total_mb: u64,
     pub ram_used_mb: u64,
     pub disk_free_gb: f64,
@@ -174,6 +188,8 @@ impl NodeState {
             arch: payload.arch.trim().to_string(),
             os_version: payload.os_version.trim().to_string(),
             cpu_usage: payload.cpu_usage,
+            cpu_freq_mhz: payload.cpu_freq_mhz,
+            uptime_secs: payload.uptime_secs,
             ram_total_mb: payload.ram_total_mb,
             ram_used_mb: payload.ram_used_mb,
             disk_free_gb: payload.disk_free_gb,
@@ -235,6 +251,12 @@ pub struct HealthResponse {
     pub nodes_online: usize,
     pub average_health: u8,
     pub online_window_secs: i64,
+    #[serde(default)]
+    pub freed_temp_mb: i64,
+    #[serde(default)]
+    pub freed_ram_mb: i64,
+    #[serde(default)]
+    pub simulated: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -264,6 +286,8 @@ pub struct EventRecord {
     pub event_type: String,
     pub message: String,
     pub created_at: i64,
+    #[serde(default)]
+    pub amount_mb: i64,
 }
 
 #[cfg(test)]
@@ -310,6 +334,8 @@ mod tests {
             arch: "x86_64".into(),
             os_version: "Windows 10".into(),
             cpu_usage: 25.0,
+            cpu_freq_mhz: 3200,
+            uptime_secs: 86_400,
             ram_total_mb: 4096,
             ram_used_mb: 2048,
             disk_free_gb: 40.0,
