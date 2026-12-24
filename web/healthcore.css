@@ -52,6 +52,8 @@ h1,h2,p{margin:0}
 .kpi-label{font-size:11px;color:var(--muted);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .toolbar{background:var(--card);border:1px solid var(--line);border-radius:14px;min-height:52px;padding:9px 12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .tb-left,.tb-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.tb-label{font-size:11px;color:var(--muted);white-space:nowrap}
+.tb-divider{width:1px;height:22px;background:var(--line);flex:none}
 .tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .tabs button{height:30px;padding:0 10px;background:transparent;font-size:11px}
 .tabs button.selected{background:var(--surface-2);border-color:var(--muted);color:var(--text);font-weight:600}
@@ -81,9 +83,9 @@ h1,h2,p{margin:0}
 .score[data-status=warning]{color:var(--warn)}
 .score[data-status=critical]{color:var(--crit)}
 .telemetry{display:grid;gap:6px}
-.tel-row{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:8px;font-size:11px;font-variant-numeric:tabular-nums}
+.tel-row{display:grid;grid-template-columns:38px 1fr 125px;align-items:center;gap:10px;font-size:11px;font-variant-numeric:tabular-nums}
 .tel-row>span:first-child{color:var(--muted)}
-.tel-row>span:last-child{color:var(--text);white-space:nowrap}
+.tel-row>span:last-child{color:var(--text);white-space:nowrap;text-align:right}
 .track{height:4px;border-radius:999px;background:var(--surface-2);overflow:hidden}
 .bar{height:100%;width:0;border-radius:999px;background:var(--accent);transition:width 220ms ease-out}
 .bar[data-tone=ok]{background:var(--ok)}

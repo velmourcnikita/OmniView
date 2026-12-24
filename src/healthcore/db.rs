@@ -35,6 +35,8 @@ impl Db {
                  arch TEXT NOT NULL,
                  os_version TEXT NOT NULL,
                  cpu_usage REAL NOT NULL,
+                 cpu_freq_mhz INTEGER NOT NULL DEFAULT 0,
+                 uptime_secs INTEGER NOT NULL DEFAULT 0,
                  ram_total_mb INTEGER NOT NULL,
                  ram_used_mb INTEGER NOT NULL,
                  disk_free_gb REAL NOT NULL,
@@ -67,6 +69,8 @@ impl Db {
         .map_err(|e| e.to_string())?;
         // Safe migrations for SQLite files created by earlier HealthCore versions.
         Self::add_column_if_missing(&conn, "events", "amount_mb", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::add_column_if_missing(&conn, "nodes", "cpu_freq_mhz", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::add_column_if_missing(&conn, "nodes", "uptime_secs", "INTEGER NOT NULL DEFAULT 0")?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -102,15 +106,18 @@ impl Db {
         conn.execute(
             "INSERT INTO nodes (
                  id, hostname, room, arch, os_version, cpu_usage,
+                 cpu_freq_mhz, uptime_secs,
                  ram_total_mb, ram_used_mb, disk_free_gb, health_score,
                  status, last_seen
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT(id) DO UPDATE SET
                  hostname = excluded.hostname,
                  room = excluded.room,
                  arch = excluded.arch,
                  os_version = excluded.os_version,
                  cpu_usage = excluded.cpu_usage,
+                 cpu_freq_mhz = excluded.cpu_freq_mhz,
+                 uptime_secs = excluded.uptime_secs,
                  ram_total_mb = excluded.ram_total_mb,
                  ram_used_mb = excluded.ram_used_mb,
                  disk_free_gb = excluded.disk_free_gb,
@@ -124,6 +131,8 @@ impl Db {
                 state.arch,
                 state.os_version,
                 state.cpu_usage as f64,
+                state.cpu_freq_mhz as i64,
+                state.uptime_secs as i64,
                 state.ram_total_mb as i64,
                 state.ram_used_mb as i64,
                 state.disk_free_gb,
@@ -153,12 +162,14 @@ impl Db {
         let mut stmt = match room {
             Some(_room) => conn.prepare(
                 "SELECT id, hostname, room, arch, os_version, cpu_usage,
+                        cpu_freq_mhz, uptime_secs,
                         ram_total_mb, ram_used_mb, disk_free_gb, health_score,
                         status, last_seen
                  FROM nodes WHERE room = ?1 ORDER BY room, id",
             ),
             None => conn.prepare(
                 "SELECT id, hostname, room, arch, os_version, cpu_usage,
+                        cpu_freq_mhz, uptime_secs,
                         ram_total_mb, ram_used_mb, disk_free_gb, health_score,
                         status, last_seen
                  FROM nodes ORDER BY room, id",
@@ -179,12 +190,14 @@ impl Db {
                     arch: row.get(3)?,
                     os_version: row.get(4)?,
                     cpu_usage: row.get::<_, f64>(5)? as f32,
-                    ram_total_mb: row.get::<_, i64>(6)? as u64,
-                    ram_used_mb: row.get::<_, i64>(7)? as u64,
-                    disk_free_gb: row.get(8)?,
-                    health_score: row.get::<_, i64>(9)? as u8,
-                    status: HealthStatus::parse(&row.get::<_, String>(10)?),
-                    last_seen: row.get(11)?,
+                    cpu_freq_mhz: row.get::<_, i64>(6)? as u64,
+                    uptime_secs: row.get::<_, i64>(7)? as u64,
+                    ram_total_mb: row.get::<_, i64>(8)? as u64,
+                    ram_used_mb: row.get::<_, i64>(9)? as u64,
+                    disk_free_gb: row.get(10)?,
+                    health_score: row.get::<_, i64>(11)? as u8,
+                    status: HealthStatus::parse(&row.get::<_, String>(12)?),
+                    last_seen: row.get(13)?,
                 })
             })
             .collect::<Result<Vec<_>, _>>()
@@ -408,6 +421,8 @@ mod tests {
             arch: "x86_64".into(),
             os_version: "Windows 10".into(),
             cpu_usage: cpu,
+            cpu_freq_mhz: 3200,
+            uptime_secs: 129_600,
             ram_total_mb: 8192,
             ram_used_mb: 4096,
             disk_free_gb: 50.0,
@@ -433,7 +448,49 @@ mod tests {
         let updated = NodeState::from_telemetry(&payload("pc-1", "101", 90.0), now());
         db.upsert_node(&updated).unwrap();
         assert_eq!(db.nodes(Some("101")).unwrap()[0].cpu_usage, 90.0);
+        assert_eq!(db.nodes(Some("101")).unwrap()[0].cpu_freq_mhz, 3200);
+        assert_eq!(db.nodes(Some("101")).unwrap()[0].uptime_secs, 129_600);
         assert_eq!(db.nodes(None).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn migrates_legacy_nodes_schema() {
+        let path = std::env::temp_dir().join(format!(
+            "omniview-healthcore-legacy-{}-{}.db",
+            std::process::id(),
+            now()
+        ));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE nodes (
+                    id TEXT PRIMARY KEY, hostname TEXT NOT NULL, room TEXT NOT NULL,
+                    arch TEXT NOT NULL, os_version TEXT NOT NULL, cpu_usage REAL NOT NULL,
+                    ram_total_mb INTEGER NOT NULL, ram_used_mb INTEGER NOT NULL,
+                    disk_free_gb REAL NOT NULL, health_score INTEGER NOT NULL,
+                    status TEXT NOT NULL, last_seen INTEGER NOT NULL
+                 );
+                 INSERT INTO nodes VALUES ('old', 'OLD-PC', '101', 'x64', 'Windows',
+                     10.0, 8192, 2048, 50.0, 90, 'ok', 123);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let stored = db.nodes(None).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].cpu_freq_mhz, 0);
+        assert_eq!(stored[0].uptime_secs, 0);
+        db.upsert_node(&NodeState::from_telemetry(
+            &payload("old", "101", 15.0),
+            now(),
+        ))
+        .unwrap();
+        let updated = db.nodes(None).unwrap();
+        assert_eq!(updated[0].cpu_freq_mhz, 3200);
+        assert_eq!(updated[0].uptime_secs, 129_600);
+        drop(db);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

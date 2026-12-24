@@ -485,6 +485,8 @@ pub fn self_test() -> Result<Value, String> {
             "arch": std::env::consts::ARCH,
             "os_version": "Windows",
             "cpu_usage": 20.0,
+            "cpu_freq_mhz": 3200,
+            "uptime_secs": 86_400,
             "ram_total_mb": 8192,
             "ram_used_mb": 4096,
             "disk_free_gb": 100.0
@@ -496,6 +498,8 @@ pub fn self_test() -> Result<Value, String> {
         }
         if ack["node"]["health_score"] != expected_score
             || ack["node"]["status"] != HealthStatus::Ok.as_str()
+            || ack["node"]["cpu_freq_mhz"] != 3200
+            || ack["node"]["uptime_secs"] != 86_400
         {
             return Err(format!("health score / telemetry mismatch: {ack}"));
         }
@@ -543,6 +547,8 @@ pub fn self_test() -> Result<Value, String> {
             || stored[0].id != "healthcore-selftest"
             || stored[0].health_score != expected_score
             || stored[0].status != HealthStatus::Ok
+            || stored[0].cpu_freq_mhz != 3200
+            || stored[0].uptime_secs != 86_400
         {
             return Err(format!("SQLite persistence check failed: {stored:?}"));
         }

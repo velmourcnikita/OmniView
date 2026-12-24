@@ -14,6 +14,8 @@ struct SimNode {
     ram_total_mb: u64,
     ram_used_mb: u64,
     cpu_usage: f32,
+    cpu_freq_mhz: u64,
+    uptime_secs: u64,
     disk_free_gb: f64,
     profile: u8,
 }
@@ -68,6 +70,8 @@ impl Simulator {
                 ram_total_mb,
                 ram_used_mb: ram_total_mb * ram_pct / 100,
                 cpu_usage,
+                cpu_freq_mhz: 3400,
+                uptime_secs: (3600 * (6 + (i * 7) % 30) + (i * 137) % 3600) as u64,
                 disk_free_gb,
                 profile,
             });
@@ -151,6 +155,19 @@ impl Simulator {
                 _ => 14.0 + (index % 18) as f32,
             };
             node.cpu_usage = (base_cpu + (jitter % 13) as f32 - 6.0).clamp(1.0, 99.0);
+            let base_freq = match node.profile {
+                2 => 1400,
+                1 => 2600,
+                _ => 3400,
+            };
+            let spread = match node.profile {
+                2 => 180,
+                1 => 260,
+                _ => 420,
+            };
+            let arch_penalty = if node.arch == "x86" { 400 } else { 0 };
+            node.cpu_freq_mhz = base_freq + (jitter % spread) - arch_penalty;
+            node.uptime_secs += 2;
             let target_ram = match node.profile {
                 2 => 90,
                 1 => 74,
@@ -169,6 +186,8 @@ impl Simulator {
                 arch: node.arch.into(),
                 os_version: "Windows 10".into(),
                 cpu_usage: node.cpu_usage,
+                cpu_freq_mhz: node.cpu_freq_mhz,
+                uptime_secs: node.uptime_secs,
                 ram_total_mb: node.ram_total_mb,
                 ram_used_mb: node.ram_used_mb,
                 disk_free_gb: node.disk_free_gb,
@@ -211,6 +230,14 @@ mod tests {
         assert_eq!(nodes[5].room, "102");
         assert!(nodes.iter().any(|n| n.arch == "x86"));
         assert!(nodes.iter().any(|n| n.arch == "x64"));
+        assert!(nodes
+            .iter()
+            .all(|n| n.cpu_freq_mhz >= 1000 && n.uptime_secs > 0));
+        let critical = nodes
+            .iter()
+            .find(|n| n.status == crate::healthcore::protocol::HealthStatus::Critical)
+            .unwrap();
+        assert!(critical.cpu_freq_mhz < 1800);
         assert_eq!(db.events(50).unwrap().len(), 4);
 
         let target = &nodes[0];

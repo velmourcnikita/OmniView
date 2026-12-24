@@ -29,6 +29,14 @@ function icon(name,cls='ms'){
 function toast(text){const el=$('#toast');el.textContent=text;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,5000);}
 function clock(sec){return new Date(sec*1000).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
 function shortArch(a){return a==='x86_64'||a==='amd64'?'x64':a==='x86'||a==='i686'?'x86':a||'—';}
+function uptime(sec){
+ const d=Math.floor((sec||0)/86400),h=Math.floor(((sec||0)%86400)/3600),m=Math.floor(((sec||0)%3600)/60);
+ return d>0?`${d}д ${h}ч`:h>0?`${h}ч ${m}м`:`${m}м`;
+}
+function cpuLabel(load,mhz){
+ const pct=`${Math.round(load||0)}%`;
+ return mhz?`${pct} · ${(mhz/1000).toLocaleString('ru',{minimumFractionDigits:1,maximumFractionDigits:1})} ГГц`:pct;
+}
 function applyTheme(theme){
  document.documentElement.dataset.theme=theme;
  $('#lightIcon').toggleAttribute('hidden',theme==='light');$('#darkIcon').toggleAttribute('hidden',theme!=='light');
@@ -140,9 +148,9 @@ function renderNodes(){
  for(const n of nodes){
   let e=cardCache.get(n.id);if(!e){e=createCard(n);cardCache.set(n.id,e);}
   e.host.textContent=n.hostname||n.id;
-  e.meta.textContent=`${n.room||'—'} · ${shortArch(n.arch)}`;
+  e.meta.textContent=`${n.room||'—'} · ${shortArch(n.arch)} · up ${uptime(n.uptime_secs)}`;
   e.score.textContent=`${n.health_score??0}%`;e.score.dataset.status=n.status;
-  const cpu=n.cpu_usage||0;setMetric(e.cpu,cpu,`${Math.round(cpu)}%`,cpu>=70?'warning':'ok');
+  const cpu=n.cpu_usage||0;setMetric(e.cpu,cpu,cpuLabel(cpu,n.cpu_freq_mhz),cpu>=70?'warning':'ok');
   const total=Math.max(1,n.ram_total_mb||1),used=Math.min(total,n.ram_used_mb||0),rp=used/total*100;
   setMetric(e.ram,rp,`${used} / ${total} МБ`,rp>=80?'warning':'ok');
   const free=n.disk_free_gb||0;setMetric(e.disk,Math.min(100,free),`${free.toFixed(1)} ГБ`,free<5?'critical':'ok');
@@ -152,11 +160,12 @@ function renderNodes(){
  $('#empty').hidden=visible.length>0;
  $('#empty').textContent=nodes.length?'Ничего не найдено':'Нет данных телеметрии';
 }
-function eventNode(id){return id.replace(/^sim-pc-/i,'PC-').replace(/^pc-/i,'PC-');}
-function eventText(msg){
- return (msg||'')
-  .replace(/^(?:ПК|PC)[-\s]?[A-Za-z0-9-]+:\s*/i,'')
-  .replace(/\s*(?:,\s*)?\(?\d+\s*МБ\)?\s*$/i,'');
+function eventParts(msg,id){
+ const raw=msg||'';
+ const match=/^(?:ПК|PC)(?:[-\s][A-Za-z0-9]+)+\s*:\s*/i.exec(raw);
+ const node=match?match[0].replace(/:\s*$/,'').trim():id.replace(/^sim-pc-/i,'PC-').replace(/^pc-/i,'PC-');
+ const text=(match?raw.slice(match[0].length):raw).replace(/\s*(?:,\s*)?\(?\d+\s*МБ\)?\s*$/i,'');
+ return {node,text};
 }
 function renderEvents(items){
  const sig=items.map(e=>e.id).join(',');if(sig===eventSignature)return;
@@ -164,13 +173,14 @@ function renderEvents(items){
  const box=$('#eventList');box.replaceChildren();
  if(!items.length){const p=document.createElement('p');p.className='event-msg';p.textContent='Событий пока нет.';box.append(p);return;}
  for(const e of items){
-  const label=eventNode(e.node_id||'');
+  const parts=eventParts(e.message||'',e.node_id||'');
   const row=document.createElement('div');row.className='event';
   row.append(icon(EVENT_ICON[e.event_type]||'history'));
   const body=document.createElement('div');
   const time=document.createElement('span');time.className='event-time';time.textContent=clock(e.created_at);
-  const node=document.createElement('span');node.className='event-node';node.textContent=' · '+label;
-  const msg=document.createElement('span');msg.className='event-msg';msg.textContent=' · '+eventText(e.message||'')+(e.amount_mb>0?` · ${e.amount_mb} МБ`:'');
+  const node=document.createElement('span');node.className='event-node';node.textContent=' · '+parts.node;
+  const amount=e.amount_mb>0&&!parts.text.includes(`${e.amount_mb} МБ`)?` · ${e.amount_mb} МБ`:'';
+  const msg=document.createElement('span');msg.className='event-msg';msg.textContent=' · '+parts.text+amount;
   body.append(time,node,msg);row.append(body);box.append(row);
  }
 }

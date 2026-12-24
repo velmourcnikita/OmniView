@@ -12,9 +12,9 @@ const files={'/':'web/healthcore.html','/healthcore':'web/healthcore.html','/hea
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8'};
 const now=Math.floor(Date.now()/1000);
 const nodes=[
- {id:'sim-pc-01',hostname:'PC-101-04',room:'101',arch:'x64',os_version:'Windows 10',cpu_usage:12,ram_total_mb:8192,ram_used_mb:3072,disk_free_gb:64.2,health_score:94,status:'ok',last_seen:now},
- {id:'sim-pc-02',hostname:'PC-101-05',room:'101',arch:'x86',os_version:'Windows 10',cpu_usage:62,ram_total_mb:4096,ram_used_mb:3100,disk_free_gb:6.4,health_score:53,status:'warning',last_seen:now},
- {id:'sim-pc-03',hostname:'PC-203-02',room:'203',arch:'x64',os_version:'Windows 10',cpu_usage:94,ram_total_mb:4096,ram_used_mb:3800,disk_free_gb:1.2,health_score:12,status:'critical',last_seen:now}
+ {id:'sim-pc-01',hostname:'PC-101-04',room:'101',arch:'x64',os_version:'Windows 10',cpu_usage:12,cpu_freq_mhz:3400,uptime_secs:129600,ram_total_mb:8192,ram_used_mb:3072,disk_free_gb:64.2,health_score:94,status:'ok',last_seen:now},
+ {id:'sim-pc-02',hostname:'PC-101-05',room:'101',arch:'x86',os_version:'Windows 10',cpu_usage:62,cpu_freq_mhz:2600,uptime_secs:36000,ram_total_mb:4096,ram_used_mb:3100,disk_free_gb:6.4,health_score:53,status:'warning',last_seen:now},
+ {id:'sim-pc-03',hostname:'PC-203-02',room:'203',arch:'x64',os_version:'Windows 10',cpu_usage:94,cpu_freq_mhz:1400,uptime_secs:864000,ram_total_mb:4096,ram_used_mb:3800,disk_free_gb:1.2,health_score:12,status:'critical',last_seen:now}
 ];
 const events=[
  {id:4,node_id:'sim-pc-01',event_type:'optimize_memory',message:'PC-101-04: освобождено 680 МБ RAM',created_at:now,amount_mb:680},
@@ -56,6 +56,13 @@ const server=http.createServer((req,res)=>{
   assert.equal(await page.locator('#nodes .node:visible').count(),3);
   assert.equal(await page.locator('#eventList .event').count(),3);
   assert.equal(await page.locator('#rooms button').count(),3);
+  assert.equal(await page.locator('.tb-label').count(),2);
+  assert.equal(await page.locator('.tb-divider').count(),1);
+  assert.equal(await page.locator('#nodes .node').first().locator('.meta').textContent(),'101 · x64 · up 1д 12ч');
+  assert.equal(await page.locator('#nodes .node').first().locator('.tel-row').first().locator('span').last().textContent(),'12% · 3,4 ГГц');
+  const barWidths=await page.locator('#nodes .node').first().locator('.tel-row .track').evaluateAll(els=>els.map(e=>Math.round(e.getBoundingClientRect().width)));
+  assert.equal(new Set(barWidths).size,1,'Metric bars must be aligned to the same width');
+  assert.equal(await page.locator('#eventList .event').first().locator('.event-msg').textContent(),' · освобождено 680 МБ RAM');
   assert.equal(await page.locator('select,input[type=checkbox]').count(),0,'No native select/checkbox');
   const geo=await page.locator('#nodes .node').first().evaluate(e=>{const s=getComputedStyle(e);return {radius:s.borderRadius,border:s.borderTopWidth,color:s.borderTopColor,height:document.querySelector('.kpi-item').getBoundingClientRect().height};});
   assert.equal(geo.radius,'14px');assert.equal(geo.border,'1px');assert.equal(geo.color,'rgb(31, 36, 45)');assert.equal(geo.height,74);
