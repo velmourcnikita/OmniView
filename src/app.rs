@@ -3,11 +3,14 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    io::{Read, Write},
+    net::{TcpStream, ToSocketAddrs},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
+    time::Duration,
 };
 
 pub fn data_dir() -> PathBuf {
@@ -36,6 +39,8 @@ pub struct Preferences {
     pub notification_seconds: u64,
     pub auto_updates: bool,
     pub preview_updates: bool,
+    pub healthcore_url: String,
+    pub healthcore_room: String,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -50,8 +55,127 @@ impl Default for Preferences {
             notification_seconds: 9,
             auto_updates: true,
             preview_updates: false,
+            healthcore_url: "http://127.0.0.1:8787".into(),
+            healthcore_room: "101".into(),
         }
     }
+}
+
+fn valid_healthcore_url(value: &str) -> Result<String, String> {
+    let url = value.trim().trim_end_matches('/');
+    if url.len() > 256 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Некорректный адрес сервера HealthCore".into());
+    }
+    let (scheme, rest) = url
+        .split_once("://")
+        .ok_or("Адрес HealthCore должен начинаться с http://")?;
+    if scheme != "http" && scheme != "https" {
+        return Err("Поддерживаются адреса http:// и https://".into());
+    }
+    if rest.is_empty() || rest.contains('/') || rest.contains('@') {
+        return Err("Укажи адрес сервера без пути, например http://127.0.0.1:8787".into());
+    }
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((host, port)) => {
+            if port.parse::<u16>().is_err() {
+                return Err("Некорректный порт сервера HealthCore".into());
+            }
+            (host, port)
+        }
+        None => (rest, if scheme == "https" { "443" } else { "80" }),
+    };
+    if host.is_empty() {
+        return Err("Не указан адрес сервера HealthCore".into());
+    }
+    let _ = port;
+    Ok(url.to_string())
+}
+
+fn valid_healthcore_room(value: &str) -> Result<String, String> {
+    let room = value.trim();
+    if room.is_empty() || room.len() > 64 || room.chars().any(char::is_control) {
+        return Err("Некорректное название кабинета".into());
+    }
+    Ok(room.to_string())
+}
+
+/// Checks the read-only status endpoint of a local HealthCore server.
+fn check_healthcore(url: &str) -> Result<(usize, usize), String> {
+    let url = valid_healthcore_url(url)?;
+    let (scheme, authority) = url.split_once("://").unwrap();
+    if scheme != "http" {
+        return Err("Проверка связи работает только для http://".into());
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (host, port.parse::<u16>().unwrap()),
+        None => (authority, 80),
+    };
+    let address = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| format!("Не удалось определить адрес сервера: {e}"))?
+        .next()
+        .ok_or("Не удалось определить адрес сервера")?;
+    let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(2))
+        .map_err(|_| String::from("Сервер HealthCore не отвечает"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let request =
+        format!("GET /api/health HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut response = Vec::new();
+    stream
+        .take(64 * 1024)
+        .read_to_end(&mut response)
+        .map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&response);
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .ok_or("Некорректный ответ сервера HealthCore")?;
+    if !head.lines().next().is_some_and(|l| l.contains(" 200 ")) {
+        return Err("Сервер HealthCore вернул ошибку".into());
+    }
+    let status: Value = serde_json::from_str(body)
+        .map_err(|_| String::from("Некорректный ответ сервера HealthCore"))?;
+    if status["ok"] != true {
+        return Err("Сервер HealthCore не готов".into());
+    }
+    Ok((
+        status["nodes_total"].as_u64().unwrap_or(0) as usize,
+        status["nodes_online"].as_u64().unwrap_or(0) as usize,
+    ))
+}
+
+fn open_browser(url: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let verb: Vec<u16> = "open\0".encode_utf16().collect();
+    let target: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (result as isize) > 32 {
+        Ok(())
+    } else {
+        Err("Не удалось открыть браузер".into())
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub struct HealthCoreLink {
+    pub url: String,
+    pub room: String,
+    pub online: bool,
+    pub nodes_total: usize,
+    pub nodes_online: usize,
+    pub message: String,
 }
 fn save_preferences(prefs: &Preferences) -> Result<(), String> {
     std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
@@ -74,6 +198,7 @@ pub struct Core {
     notice: Mutex<(u64, String)>,
     export_file: Mutex<String>,
     protected_invite: Mutex<String>,
+    healthcore: Mutex<HealthCoreLink>,
 }
 impl Core {
     pub fn new(student: bool) -> Self {
@@ -82,6 +207,14 @@ impl Core {
             .and_then(|b| serde_json::from_slice::<Preferences>(&b).ok())
             .unwrap_or_default();
         prefs.notification_seconds = prefs.notification_seconds.clamp(5, 60);
+        let healthcore = HealthCoreLink {
+            url: prefs.healthcore_url.clone(),
+            room: prefs.healthcore_room.clone(),
+            online: false,
+            nodes_total: 0,
+            nodes_online: 0,
+            message: "Связь не проверялась".into(),
+        };
         Self {
             updates: crate::updates::Updates::new(),
             prefs: Mutex::new(prefs),
@@ -92,6 +225,7 @@ impl Core {
             notice: Mutex::new((0, String::new())),
             export_file: Mutex::new(String::new()),
             protected_invite: Mutex::new(String::new()),
+            healthcore: Mutex::new(healthcore),
         }
     }
     pub fn revision(&self) -> u64 {
@@ -122,7 +256,7 @@ impl Core {
    json!({"active":!t.stop.load(Ordering::Relaxed),"invite":*self.protected_invite.lock().unwrap(),"address":format!("{}:{}",t.invite.host,t.invite.port),"peers":peers,"log":*t.log.lock().unwrap(),"broadcasting":t.broadcasting.load(Ordering::Relaxed),"video_quality":*t.video_quality.lock().unwrap(),"lesson":*t.lesson.lock().unwrap(),"assessment":*t.assessment.lock().unwrap()})
   });
         let s=student.as_ref().map(|s|{let st=s.state.lock().unwrap();json!({"connected":st.connected,"connecting":st.connecting,"status":st.status,"sharing":st.sharing,"video_quality":st.video_quality,"help":st.help,"messages":st.messages,"broadcasting":st.broadcasting,"broadcast":st.broadcast.as_ref().map(|f|json!({"seq":f.seq})),"question":st.question,"answer_pending":st.answer.is_some(),"policy":st.policy,"monitoring":st.monitoring,"detections":st.detections,"monitor_error":st.monitor_error,"control_request":st.control_request,"control_active":st.control_active,"control_pending":st.control_grant.is_some(),"control_error":st.control_error})});
-        json!({"updates":crate::updates::summary(&self.updates),"portable":std::env::current_exe().ok().and_then(|p|p.parent().map(|p|p.join("portable.flag").is_file())).unwrap_or(false),"version":env!("CARGO_PKG_VERSION"),"arch":std::env::consts::ARCH,"role":if self.student_role.load(Ordering::Relaxed){"student"}else{"teacher"},"prefs":*self.prefs.lock().unwrap(),"teacher":t,"student":s,"notice":{"id":notice.0,"text":notice.1},"export_file":*self.export_file.lock().unwrap()})
+        json!({"updates":crate::updates::summary(&self.updates),"portable":std::env::current_exe().ok().and_then(|p|p.parent().map(|p|p.join("portable.flag").is_file())).unwrap_or(false),"version":env!("CARGO_PKG_VERSION"),"arch":std::env::consts::ARCH,"role":if self.student_role.load(Ordering::Relaxed){"student"}else{"teacher"},"prefs":*self.prefs.lock().unwrap(),"teacher":t,"student":s,"notice":{"id":notice.0,"text":notice.1},"export_file":*self.export_file.lock().unwrap(),"healthcore":*self.healthcore.lock().unwrap()})
     }
     pub fn image(&self, url: &str) -> Option<Vec<u8>> {
         let parts: Vec<_> = url.split('/').collect();
@@ -161,6 +295,82 @@ impl Core {
                 .ok_or_else(|| format!("Отсутствует поле {key}"))
         };
         match action {
+            "healthcore_check" => {
+                let prefs = self.prefs.lock().unwrap();
+                let url = value["url"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| prefs.healthcore_url.clone());
+                let room = value["room"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| prefs.healthcore_room.clone());
+                let url = valid_healthcore_url(&url)?;
+                let room = valid_healthcore_room(&room)?;
+                *self.healthcore.lock().unwrap() = HealthCoreLink {
+                    url: url.clone(),
+                    room: room.clone(),
+                    online: false,
+                    nodes_total: 0,
+                    nodes_online: 0,
+                    message: "Проверяем связь…".into(),
+                };
+                self.rev.fetch_add(1, Ordering::Relaxed);
+                drop(prefs);
+                match check_healthcore(&url) {
+                    Ok((nodes_total, nodes_online)) => {
+                        *self.healthcore.lock().unwrap() = HealthCoreLink {
+                            url: url.clone(),
+                            room,
+                            online: true,
+                            nodes_total,
+                            nodes_online,
+                            message: format!(
+                                "Связь есть · {nodes_online} из {nodes_total} ПК онлайн"
+                            ),
+                        };
+                        self.rev.fetch_add(1, Ordering::Relaxed);
+                        if value["notify"] == true {
+                            self.feedback("Связь с сервером HealthCore установлена");
+                        }
+                    }
+                    Err(e) => {
+                        *self.healthcore.lock().unwrap() = HealthCoreLink {
+                            url,
+                            room,
+                            online: false,
+                            nodes_total: 0,
+                            nodes_online: 0,
+                            message: e.clone(),
+                        };
+                        self.rev.fetch_add(1, Ordering::Relaxed);
+                        return Err(e);
+                    }
+                }
+            }
+            "healthcore_open" => {
+                let mut prefs = self.prefs.lock().unwrap();
+                let url = value["url"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| prefs.healthcore_url.clone());
+                let room = value["room"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| prefs.healthcore_room.clone());
+                let url = valid_healthcore_url(&url)?;
+                let room = valid_healthcore_room(&room)?;
+                prefs.healthcore_url = url.clone();
+                prefs.healthcore_room = room.clone();
+                save_preferences(&prefs)?;
+                let mut link = self.healthcore.lock().unwrap();
+                link.url = url.clone();
+                link.room = room;
+                drop(link);
+                drop(prefs);
+                open_browser(&format!("{url}/healthcore"))?;
+                self.feedback("Панель HealthCore открыта в браузере");
+            }
             "check_updates" => {
                 let preview = self.prefs.lock().unwrap().preview_updates;
                 let result = self.updates.check(preview);
@@ -255,6 +465,13 @@ impl Core {
                     return Err("Неизвестная тема".into());
                 }
                 prefs.notification_seconds = prefs.notification_seconds.clamp(5, 60);
+                prefs.healthcore_url = valid_healthcore_url(&prefs.healthcore_url)?;
+                prefs.healthcore_room = valid_healthcore_room(&prefs.healthcore_room)?;
+                {
+                    let mut link = self.healthcore.lock().unwrap();
+                    link.url = prefs.healthcore_url.clone();
+                    link.room = prefs.healthcore_room.clone();
+                }
                 save_preferences(&prefs)?;
                 if let Some(t) = self.teacher.lock().unwrap().as_ref() {
                     t.low.store(prefs.low, Ordering::Relaxed);
@@ -603,5 +820,39 @@ mod tests {
         assert!(!restored.animations);
         assert!(!restored.auto_quality);
         assert_eq!(restored.notification_seconds, 20);
+        assert_eq!(restored.healthcore_url, "http://127.0.0.1:8787");
+        assert_eq!(restored.healthcore_room, "101");
+    }
+
+    #[test]
+    fn healthcore_address_is_validated() {
+        assert_eq!(
+            valid_healthcore_url(" http://127.0.0.1:8787/ ").unwrap(),
+            "http://127.0.0.1:8787"
+        );
+        assert!(valid_healthcore_url("file:///C:/Windows").is_err());
+        assert!(valid_healthcore_url("http://127.0.0.1:8787/admin").is_err());
+        assert!(valid_healthcore_url("http://user@127.0.0.1:8787").is_err());
+        assert!(valid_healthcore_room("101").is_ok());
+        assert!(valid_healthcore_room(" ").is_err());
+    }
+
+    #[test]
+    fn healthcore_check_reads_live_server() {
+        use omniview::healthcore::{db::Db, server};
+        use std::sync::Arc;
+        let db = Arc::new(Db::open(std::path::Path::new(":memory:")).unwrap());
+        let bound = Arc::new(server::bind("127.0.0.1", 0).unwrap());
+        let port = bound.server_addr().to_ip().unwrap().port();
+        let thread = {
+            let db = Arc::clone(&db);
+            let bound = Arc::clone(&bound);
+            std::thread::spawn(move || server::serve_bound(&bound, db))
+        };
+        let url = format!("http://127.0.0.1:{port}");
+        let (total, online) = check_healthcore(&url).unwrap();
+        assert_eq!((total, online), (0, 0));
+        bound.unblock();
+        let _ = thread.join();
     }
 }

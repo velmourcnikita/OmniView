@@ -47,7 +47,8 @@ impl Db {
                  node_id TEXT NOT NULL,
                  event_type TEXT NOT NULL,
                  message TEXT NOT NULL,
-                 created_at INTEGER NOT NULL
+                 created_at INTEGER NOT NULL,
+                 amount_mb INTEGER NOT NULL DEFAULT 0
              );
              CREATE TABLE IF NOT EXISTS commands (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -64,9 +65,32 @@ impl Db {
              CREATE INDEX IF NOT EXISTS idx_nodes_room ON nodes(room);",
         )
         .map_err(|e| e.to_string())?;
+        // Safe migrations for SQLite files created by earlier HealthCore versions.
+        Self::add_column_if_missing(&conn, "events", "amount_mb", "INTEGER NOT NULL DEFAULT 0")?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
+    }
+
+    fn add_column_if_missing(
+        conn: &Connection,
+        table: &str,
+        column: &str,
+        declaration: &str,
+    ) -> Result<(), String> {
+        let pragma = format!("PRAGMA table_info({table})");
+        let mut stmt = conn.prepare(&pragma).map_err(|e| e.to_string())?;
+        let names = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        drop(stmt);
+        if !names.iter().any(|name| name == column) {
+            let sql = format!("ALTER TABLE {table} ADD COLUMN {column} {declaration}");
+            conn.execute(&sql, []).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Connection>, String> {
@@ -286,11 +310,22 @@ impl Db {
         event_type: &str,
         message: &str,
     ) -> Result<(), String> {
+        self.record_event_amount(node_id, event_type, message, 0)
+    }
+
+    /// Records an optimization event together with freed megabytes (if any).
+    pub fn record_event_amount(
+        &self,
+        node_id: &str,
+        event_type: &str,
+        message: &str,
+        amount_mb: i64,
+    ) -> Result<(), String> {
         let conn = self.lock()?;
         conn.execute(
-            "INSERT INTO events (node_id, event_type, message, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![node_id, event_type, message, now()],
+            "INSERT INTO events (node_id, event_type, message, created_at, amount_mb)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![node_id, event_type, message, now(), amount_mb.max(0)],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
@@ -300,7 +335,7 @@ impl Db {
         let conn = self.lock()?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, node_id, event_type, message, created_at
+                "SELECT id, node_id, event_type, message, created_at, amount_mb
                  FROM events ORDER BY id DESC LIMIT ?1",
             )
             .map_err(|e| e.to_string())?;
@@ -312,12 +347,42 @@ impl Db {
                     event_type: row.get(2)?,
                     message: row.get(3)?,
                     created_at: row.get(4)?,
+                    amount_mb: row.get(5)?,
                 })
             })
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
         Ok(events)
+    }
+
+    /// Total freed temporary files and RAM in megabytes for the current session.
+    pub fn freed_totals(&self) -> Result<(i64, i64), String> {
+        let conn = self.lock()?;
+        let (temp, ram): (i64, i64) = conn
+            .query_row(
+                "SELECT
+                     COALESCE(SUM(CASE WHEN event_type = 'clean_temp' THEN amount_mb ELSE 0 END), 0),
+                     COALESCE(SUM(CASE WHEN event_type = 'optimize_memory' THEN amount_mb ELSE 0 END), 0)
+                 FROM events",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok((temp, ram))
+    }
+
+    /// Human-readable hostname for a node id, used in command log messages.
+    pub fn hostname(&self, id: &str) -> Result<Option<String>, String> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare("SELECT hostname FROM nodes WHERE id = ?1")
+            .map_err(|e| e.to_string())?;
+        let name = stmt
+            .query_row(params![id], |row| row.get::<_, String>(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        Ok(name)
     }
 }
 
@@ -415,6 +480,13 @@ mod tests {
         assert_eq!(db.take_commands("pc-2", "101").unwrap().len(), 2);
         assert_eq!(db.take_commands("pc-3", "202").unwrap().len(), 1);
         db.record_event("pc-1", "telemetry", "ok").unwrap();
-        assert_eq!(db.events(10).unwrap().len(), 1);
+        db.record_event_amount("pc-1", "clean_temp", "очищено 420 МБ", 420)
+            .unwrap();
+        db.record_event_amount("pc-2", "optimize_memory", "освобождено 680 МБ", 680)
+            .unwrap();
+        assert_eq!(db.events(10).unwrap().len(), 3);
+        assert_eq!(db.events(10).unwrap()[0].amount_mb, 680);
+        assert_eq!(db.freed_totals().unwrap(), (420, 680));
+        assert_eq!(db.hostname("pc-1").unwrap().as_deref(), Some("PC-1"));
     }
 }

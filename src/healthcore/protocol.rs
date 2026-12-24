@@ -235,6 +235,12 @@ pub struct HealthResponse {
     pub nodes_online: usize,
     pub average_health: u8,
     pub online_window_secs: i64,
+    #[serde(default)]
+    pub freed_temp_mb: i64,
+    #[serde(default)]
+    pub freed_ram_mb: i64,
+    #[serde(default)]
+    pub simulated: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -264,6 +270,8 @@ pub struct EventRecord {
     pub event_type: String,
     pub message: String,
     pub created_at: i64,
+    #[serde(default)]
+    pub amount_mb: i64,
 }
 
 #[cfg(test)]

@@ -104,6 +104,12 @@ const empty={version:'0.6.1',arch:'x86',role:'teacher',prefs,teacher:null,studen
     await page.locator('.setting-row:has([name="auto_quality"])').screenshot({path:path.join(out,'auto-quality.png')});
     await page.locator('[name="auto_quality"]').uncheck();
     assert(await page.locator('[name="low"]').isEnabled());
+    assert.equal(await page.locator('#hcUrl').inputValue(),'http://127.0.0.1:8787');
+    assert.equal(await page.locator('#hcRoom').inputValue(),'101');
+    await page.locator('#hcUrl').fill('http://127.0.0.1:8788');
+    await page.locator('#hcRoom').fill('202');
+    await page.locator('#hcCheck').click();
+    assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{action:'healthcore_check',url:'http://127.0.0.1:8788',room:'202',notify:true});
     await page.locator('[name="name"]').fill('Учитель');
     await page.locator('[name="animations"]').uncheck();
     await page.locator('[name="notification_seconds"]').fill('20');
@@ -112,6 +118,11 @@ const empty={version:'0.6.1',arch:'x86',role:'teacher',prefs,teacher:null,studen
     assert.equal(await page.evaluate(()=>window.sent.at(-1).prefs.animations),false);
     assert.equal(await page.evaluate(()=>window.sent.at(-1).prefs.notification_seconds),20);
     assert.equal(await page.evaluate(()=>window.sent.at(-1).prefs.auto_quality),false);
+    assert.equal(await page.evaluate(()=>window.sent.at(-1).prefs.healthcore_url),'http://127.0.0.1:8788');
+    assert.equal(await page.evaluate(()=>window.sent.at(-1).prefs.healthcore_room),'202');
+    assert(await page.evaluate(()=>window.sent.some(x=>x.action==='healthcore_check')));
+    await page.locator('#hcOpen').click();
+    assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{action:'healthcore_open',url:'http://127.0.0.1:8788',room:'202'});
     await page.evaluate(s=>window.receiveState(s),{...active,teacher:{...active.teacher,broadcasting:true,video_quality:{mode:'auto',width:1600,interval_ms:350,reason:'Соединение работает стабильно'}}});
     assert((await page.locator('#qualityHint').textContent()).includes('1600 px'));
     assert.equal(await page.locator('[name="notification_seconds"]').getAttribute('min'),'5');
@@ -216,7 +227,7 @@ const empty={version:'0.6.1',arch:'x86',role:'teacher',prefs,teacher:null,studen
     const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth);
     assert(!overflow,'Horizontal overflow at minimum window size');
     assert.deepEqual(errors,[]);
-    fs.writeFileSync(path.join(out,'ui-check.json'),JSON.stringify({ok:true,checks:['font','empty state','animation entrance','no animations while idle','animation preference off','reduced motion','start','keyed cards','search','help filter','help ack','message','settings','join','consent','help request','student message','minimum width'],errors},null,2));
+    fs.writeFileSync(path.join(out,'ui-check.json'),JSON.stringify({ok:true,checks:['font','empty state','animation entrance','no animations while idle','animation preference off','reduced motion','start','keyed cards','search','help filter','help ack','message','settings','healthcore settings','join','consent','help request','student message','minimum width'],errors},null,2));
     console.log('Frontend checks passed. Previews: '+out);
   } finally {await browser.close();server.close();}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1;});
