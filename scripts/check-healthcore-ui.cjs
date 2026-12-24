@@ -95,9 +95,11 @@ const server=http.createServer((req,res)=>{
   await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('CleanTemp + OptimizeMemory'));
   await page.locator('#auto').click();
   assert.equal(await page.locator('#auto').getAttribute('aria-pressed'),'false');
+  // Let deferred refreshes from command feedback settle before simulating an outage.
+  await page.waitForTimeout(1500);
   await page.route('**/api/health',route=>route.abort());
   await page.locator('#refresh').click();
-  await page.waitForFunction(()=>!document.querySelector('#offline').hidden);
+  await page.locator('#reconnect').waitFor({state:'visible'});
   assert((await page.locator('#offline').textContent()).includes('--simulate-school 20'));
   await page.unroute('**/api/health');
   await page.locator('#reconnect').click();
